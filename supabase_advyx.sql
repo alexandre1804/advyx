@@ -3,6 +3,8 @@
 -- Sistema de triagem jurídica via WhatsApp (IA: Ana)
 -- ============================================================
 
+SET search_path = public;
+
 -- ============================================================
 -- FUNÇÃO AUXILIAR: atualiza updated_at automaticamente
 -- ============================================================
@@ -21,8 +23,6 @@ $$;
 -- TABELA: advogados
 -- ============================================================
 
-COMMENT ON TABLE advogados IS 'Clientes do Advyx — cada advogado é um tenant isolado';
-
 CREATE TABLE IF NOT EXISTS advogados (
   id                  UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id             UUID        UNIQUE NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS advogados (
   updated_at          TIMESTAMPTZ
 );
 
+COMMENT ON TABLE advogados IS 'Clientes do Advyx — cada advogado é um tenant isolado';
 COMMENT ON COLUMN advogados.user_id             IS 'Vínculo com auth.users do Supabase';
 COMMENT ON COLUMN advogados.numero_atendimento  IS 'Número do chip usado pela IA Ana (Z-API)';
 COMMENT ON COLUMN advogados.push_token          IS 'Token para notificação PWA';
@@ -58,8 +59,6 @@ CREATE TRIGGER trg_advogados_updated_at
 -- TABELA: conversas
 -- ============================================================
 
-COMMENT ON TABLE conversas IS 'Sessões de atendimento entre a Ana e os clientes';
-
 CREATE TABLE IF NOT EXISTS conversas (
   id                UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
   advogado_id       UUID        NOT NULL REFERENCES advogados(id) ON DELETE CASCADE,
@@ -70,6 +69,7 @@ CREATE TABLE IF NOT EXISTS conversas (
   updated_at        TIMESTAMPTZ
 );
 
+COMMENT ON TABLE conversas IS 'Sessões de atendimento entre a Ana e os clientes';
 COMMENT ON COLUMN conversas.advogado_id      IS 'Isolamento de tenant: dono da conversa';
 COMMENT ON COLUMN conversas.telefone_cliente IS 'Número WhatsApp do cliente atendido';
 
@@ -81,7 +81,6 @@ CREATE TRIGGER trg_conversas_updated_at
   BEFORE UPDATE ON conversas
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
--- Valida advogado ativo ao criar conversa
 CREATE OR REPLACE FUNCTION check_advogado_ativo_conversa()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -102,8 +101,6 @@ CREATE TRIGGER trg_conversas_advogado_ativo
 -- TABELA: mensagens
 -- ============================================================
 
-COMMENT ON TABLE mensagens IS 'Mensagens trocadas em cada conversa';
-
 CREATE TABLE IF NOT EXISTS mensagens (
   id          UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
   conversa_id UUID        NOT NULL REFERENCES conversas(id) ON DELETE CASCADE,
@@ -113,6 +110,7 @@ CREATE TABLE IF NOT EXISTS mensagens (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+COMMENT ON TABLE mensagens IS 'Mensagens trocadas em cada conversa';
 COMMENT ON COLUMN mensagens.advogado_id IS 'Denormalizado para RLS direto sem JOIN';
 COMMENT ON COLUMN mensagens.remetente   IS 'Quem enviou: cliente ou agente (Ana)';
 COMMENT ON COLUMN mensagens.conteudo    IS 'Conteúdo da mensagem';
@@ -124,8 +122,6 @@ CREATE INDEX IF NOT EXISTS idx_mensagens_created_at  ON mensagens (created_at);
 -- ============================================================
 -- TABELA: casos
 -- ============================================================
-
-COMMENT ON TABLE casos IS 'Registros de triagem concluída pela Ana';
 
 CREATE TABLE IF NOT EXISTS casos (
   id               UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -146,6 +142,7 @@ CREATE TABLE IF NOT EXISTS casos (
   updated_at       TIMESTAMPTZ
 );
 
+COMMENT ON TABLE casos IS 'Registros de triagem concluída pela Ana';
 COMMENT ON COLUMN casos.advogado_id  IS 'Isolamento de tenant: dono do caso';
 COMMENT ON COLUMN casos.area         IS 'Área jurídica: trabalhista, civel ou criminal';
 COMMENT ON COLUMN casos.urgencia     IS 'Nível de urgência avaliado pela Ana';
@@ -160,7 +157,6 @@ CREATE TRIGGER trg_casos_updated_at
   BEFORE UPDATE ON casos
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
--- Valida advogado ativo ao criar caso
 CREATE OR REPLACE FUNCTION check_advogado_ativo_caso()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -181,8 +177,6 @@ CREATE TRIGGER trg_casos_advogado_ativo
 -- TABELA: buffer_mensagens
 -- ============================================================
 
-COMMENT ON TABLE buffer_mensagens IS 'Buffer temporário para agrupamento de mensagens do n8n';
-
 CREATE TABLE IF NOT EXISTS buffer_mensagens (
   id               UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
   advogado_id      UUID        NOT NULL,
@@ -192,8 +186,9 @@ CREATE TABLE IF NOT EXISTS buffer_mensagens (
   created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-COMMENT ON COLUMN buffer_mensagens.advogado_id      IS 'Tenant dono do buffer — acesso apenas via service_role';
-COMMENT ON COLUMN buffer_mensagens.processado       IS 'Flag de lock para evitar processamento duplicado';
+COMMENT ON TABLE buffer_mensagens IS 'Buffer temporário para agrupamento de mensagens do n8n';
+COMMENT ON COLUMN buffer_mensagens.advogado_id  IS 'Tenant dono do buffer — acesso apenas via service_role';
+COMMENT ON COLUMN buffer_mensagens.processado   IS 'Flag de lock para evitar processamento duplicado';
 
 CREATE INDEX IF NOT EXISTS idx_buffer_advogado_id      ON buffer_mensagens (advogado_id);
 CREATE INDEX IF NOT EXISTS idx_buffer_numero_remetente ON buffer_mensagens (numero_remetente);
@@ -204,8 +199,6 @@ CREATE INDEX IF NOT EXISTS idx_buffer_created_at       ON buffer_mensagens (crea
 -- TABELA: erros_fluxo
 -- ============================================================
 
-COMMENT ON TABLE erros_fluxo IS 'Log de erros capturados pelo fluxo n8n';
-
 CREATE TABLE IF NOT EXISTS erros_fluxo (
   id               UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
   advogado_id      UUID,
@@ -214,19 +207,20 @@ CREATE TABLE IF NOT EXISTS erros_fluxo (
   created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-COMMENT ON COLUMN erros_fluxo.advogado_id      IS 'Tenant relacionado ao erro (pode ser nulo se não identificado)';
-COMMENT ON COLUMN erros_fluxo.erro             IS 'Mensagem ou stack trace do erro';
+COMMENT ON TABLE erros_fluxo IS 'Log de erros capturados pelo fluxo n8n';
+COMMENT ON COLUMN erros_fluxo.advogado_id  IS 'Tenant relacionado ao erro (pode ser nulo se não identificado)';
+COMMENT ON COLUMN erros_fluxo.erro         IS 'Mensagem ou stack trace do erro';
 
 -- ============================================================
 -- RLS — HABILITA EM TODAS AS TABELAS
 -- ============================================================
 
-ALTER TABLE advogados       ENABLE ROW LEVEL SECURITY;
-ALTER TABLE conversas       ENABLE ROW LEVEL SECURITY;
-ALTER TABLE mensagens       ENABLE ROW LEVEL SECURITY;
-ALTER TABLE casos           ENABLE ROW LEVEL SECURITY;
+ALTER TABLE advogados        ENABLE ROW LEVEL SECURITY;
+ALTER TABLE conversas        ENABLE ROW LEVEL SECURITY;
+ALTER TABLE mensagens        ENABLE ROW LEVEL SECURITY;
+ALTER TABLE casos            ENABLE ROW LEVEL SECURITY;
 ALTER TABLE buffer_mensagens ENABLE ROW LEVEL SECURITY;
-ALTER TABLE erros_fluxo     ENABLE ROW LEVEL SECURITY;
+ALTER TABLE erros_fluxo      ENABLE ROW LEVEL SECURITY;
 
 -- ============================================================
 -- RLS POLICIES — advogados
@@ -330,12 +324,8 @@ CREATE POLICY casos_update ON casos
 
 -- ============================================================
 -- RLS — buffer_mensagens e erros_fluxo
--- Acessíveis apenas via service_role (n8n)
--- RLS habilitado sem policies para usuários autenticados
+-- Sem policies: acesso exclusivo via service_role (n8n)
 -- ============================================================
-
--- Nenhuma policy criada — acesso bloqueado para auth users.
--- O n8n usa SUPABASE_SERVICE_KEY (service_role) que bypassa RLS.
 
 -- ============================================================
 -- FUNÇÃO SEGURA: insert_caso (SECURITY DEFINER para n8n)
@@ -352,10 +342,9 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
-  v_ativo  BOOLEAN;
+  v_ativo   BOOLEAN;
   v_caso_id UUID;
 BEGIN
-  -- Valida que o advogado existe e está ativo
   SELECT ativo INTO v_ativo
   FROM advogados
   WHERE id = p_advogado_id;
@@ -369,7 +358,7 @@ BEGIN
   END IF;
 
   -- advogado_id e conversa_id vêm do contexto do fluxo (parâmetros),
-  -- nunca do JSON gerado pela IA, prevenindo injeção de tenant.
+  -- nunca do JSON da IA, prevenindo injeção de tenant.
   INSERT INTO casos (
     advogado_id,
     conversa_id,
@@ -401,7 +390,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION insert_caso IS
-  'Inserção segura de caso via n8n. advogado_id é sempre validado por parâmetro, nunca pelo JSON da IA.';
+  'Inserção segura de caso via n8n. advogado_id validado por parâmetro, nunca pelo JSON da IA.';
 
 -- ============================================================
 -- FIM DO SCRIPT
